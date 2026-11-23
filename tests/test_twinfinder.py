@@ -209,3 +209,68 @@ def test_video_highest_res_mantem_o_de_maior_resolucao(tmp_path, monkeypatch):
     _clip(tmp_path / "sd.mp4", "testsrc2", "160x120", "30")
     files = list(walk([tmp_path]))
     assert pick_keeper(files, "highest-res").path.name == "hd.mp4"
+
+
+def test_mesmo_arquivo_por_outro_caminho_nunca_e_removido(tmp_path, monkeypatch):
+    # O mesmo arquivo escrito de outro jeito (relativo x absoluto) num plano montado pela GUI ou pela
+    # API: a comparação só de texto deixava o próprio arquivo mantido ir para a quarentena.
+    from twinfinder.actions import Plan
+    from twinfinder.files import FileInfo
+    real = tmp_path / "foto.jpg"
+    real.write_bytes(b"x" * 100)
+    st = real.stat()
+    monkeypatch.chdir(tmp_path)
+    keep = FileInfo(real, st.st_size, st.st_mtime, (st.st_dev, st.st_ino))
+    outro = FileInfo(Path("foto.jpg"), st.st_size, st.st_mtime, (st.st_dev, st.st_ino))
+    out = apply_plans([Plan("exact", keep, [outro])], action="quarantine", roots=[tmp_path],
+                      quarantine_dir=tmp_path / "q", apply=True)
+    assert real.exists() and out.results[0].status == "skipped"
+
+
+def _info(p: Path):
+    from twinfinder.files import FileInfo
+    st = p.stat()
+    return FileInfo(p, st.st_size, st.st_mtime, (st.st_dev, st.st_ino))
+
+
+def test_sem_o_arquivo_mantido_nenhuma_copia_e_removida(tmp_path):
+    """Auditoria final 05/11/2026 (caminho sem teste): se o arquivo mantido sumiu depois da varredura,
+    apagar as copias deixaria o usuario sem nenhuma. Todas tem de ser puladas."""
+    from twinfinder.actions import Plan
+    a, b, c = (tmp_path / n for n in ("a.jpg", "b.jpg", "c.jpg"))
+    for f in (a, b, c):
+        f.write_bytes(b"igual" * 50)
+    plano = Plan("exact", _info(a), [_info(b), _info(c)])
+    a.unlink()                                                    # o mantido sumiu (outro programa, HD removido...)
+    out = apply_plans([plano], roots=[tmp_path], quarantine_dir=tmp_path / "q", apply=True)
+    assert [r.status for r in out.results] == ["skipped", "skipped"]
+    assert b.exists() and c.exists() and not (tmp_path / "q").exists()
+
+
+def test_quarentena_nunca_sobrescreve_e_erro_de_disco_vira_resultado(tmp_path, monkeypatch):
+    """Colisao de nome na quarentena (2a rodada, mesmo caminho relativo) ganha sufixo; nada e sobrescrito.
+    Erro de disco no meio vira resultado 'error' sem derrubar o resto do lote."""
+    import twinfinder.actions as acts
+    from twinfinder.actions import Plan
+    q = tmp_path / "q"
+    (q / "root0").mkdir(parents=True)
+    (q / "root0" / "b.jpg").write_bytes(b"QUARENTENA ANTERIOR")      # sobra de uma limpeza anterior
+    a, b, c = (tmp_path / n for n in ("a.jpg", "b.jpg", "c.jpg"))
+    for f in (a, b, c):
+        f.write_bytes(b"igual" * 50)
+    movidos = []
+    original = acts.shutil.move
+
+    def move_com_falha(src, dst):
+        if src.endswith("c.jpg"):
+            raise PermissionError("arquivo em uso")
+        movidos.append(dst)
+        return original(src, dst)
+
+    monkeypatch.setattr(acts.shutil, "move", move_com_falha)
+    out = apply_plans([Plan("exact", _info(a), [_info(b), _info(c)])], roots=[tmp_path], quarantine_dir=q, apply=True)
+    status = {Path(r.path).name: r.status for r in out.results}
+    assert status == {"b.jpg": "moved", "c.jpg": "error"}
+    assert (q / "root0" / "b.jpg").read_bytes() == b"QUARENTENA ANTERIOR"   # nao sobrescreveu
+    assert Path(movidos[0]).name == "b.1.jpg" and Path(movidos[0]).exists()
+    assert a.exists() and c.exists() and not b.exists()

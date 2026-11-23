@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -141,7 +142,21 @@ def test_exif_sem_exiftool_levanta_erro_claro(tmp_path, monkeypatch):
 def test_falha_do_exiftool_nao_move_o_json(tmp_path, monkeypatch):
     photo(tmp_path / "a.jpg"); j = side(tmp_path, "a.jpg.supplemental-metadata.json")
     monkeypatch.setattr("twinfinder.takeout.find_exiftool", lambda explicit=None: "fake")
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "boom"))
+
+    class ExiftoolFalso:
+        """apply_takeout uses ExifTool in -stay_open mode (Popen): it answers -execute1 with an
+        error line and the {ready1} marker."""
+        def __init__(self, *a, **k):
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO("Error: boom - a.jpg\n{ready1}\n")
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(subprocess, "Popen", ExiftoolFalso)
     rep = apply_takeout(scan_takeout([tmp_path]), ApplyOptions(exif=True, move_sidecars_to=tmp_path / "m"), apply=True)
     assert rep.sidecars_moved == 0 and j.exists() and "boom" in rep.errors[0]
 

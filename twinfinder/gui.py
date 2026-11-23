@@ -8,7 +8,11 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-import sv_ttk
+
+try:  # optional dark theme; sv-ttk is not a declared dependency, so the window must open without it
+    import sv_ttk
+except ImportError:
+    sv_ttk = None
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Optional
@@ -76,10 +80,11 @@ class App(tk.Tk):
             "sens": tk.StringVar(value="Normal"), "keep": tk.StringVar(value="Maior resolução"),
         }
         self._build()
-        try:
-            sv_ttk.set_theme("dark")
-        except:
-            pass
+        if sv_ttk is not None:
+            try:
+                sv_ttk.set_theme("dark")
+            except Exception:  # noqa: BLE001 - e.g. a frozen build without sv_ttk's .tcl files: keep the default look
+                pass
         self._build_menu()
         self.after(100, self._poll)
 
