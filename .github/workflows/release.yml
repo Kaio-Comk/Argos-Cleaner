@@ -12,9 +12,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyinstaller Pillow send2trash blake3
+      # sv-ttk (dark theme) is optional in the code; without it here the released .exe opened with the plain theme.
+      # --collect-data sv_ttk bundles its .tcl theme files.
+      - run: pip install pyinstaller Pillow send2trash blake3 sv-ttk
       - run: pip install -e .
-      - run: pyinstaller --noconfirm --clean --onefile --windowed --name TwinFinder --collect-submodules twinfinder --hidden-import blake3 twinfinder_gui.pyw
+      - run: pyinstaller --noconfirm --clean --onefile --windowed --name TwinFinder --collect-submodules twinfinder --hidden-import blake3 --collect-data sv_ttk twinfinder_gui.pyw
       - name: Checksum
         shell: pwsh
         run: (Get-FileHash dist\TwinFinder.exe -Algorithm SHA256).Hash.ToLower() + "  TwinFinder.exe" | Out-File dist\TwinFinder.exe.sha256 -Encoding ascii

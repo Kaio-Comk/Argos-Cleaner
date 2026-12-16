@@ -96,6 +96,18 @@ def _unchanged(fi: FileInfo) -> bool:
     return st.st_size == fi.size and abs(st.st_mtime - fi.mtime) < 1e-6
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """Same physical file, however the path is written (relative/absolute, 8.3 name, another mapping).
+    Plans built outside the scan (GUI, API) could name the keeper twice; comparing only the text let
+    the keeper itself be moved away (04/11/2026)."""
+    if a == b:
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _quarantine_target(fi: FileInfo, roots: list[Path], qdir: Path) -> Path:
     resolved = fi.path.resolve()
     for i, root in enumerate(roots):
@@ -134,7 +146,7 @@ def apply_plans(plans: list[Plan], *, action: str = "quarantine", roots: list[Pa
             out.results.extend(Result(f.path, "skipped", "keeper missing") for f in plan.remove)
             continue
         for fi in plan.remove:
-            if fi.path == plan.keep.path:
+            if _same_file(fi.path, plan.keep.path):
                 out.results.append(Result(fi.path, "skipped", "is the keeper"))
             elif not _unchanged(fi):
                 out.results.append(Result(fi.path, "skipped", "changed since the scan"))
